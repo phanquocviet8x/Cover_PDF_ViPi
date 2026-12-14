@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoverPDF — URL sang PDF</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,system-ui,'Segoe UI',Roboto,sans-serif;background:#0f172a;color:#e2e8f0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px}
+  .card{width:100%;max-width:640px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:24px;backdrop-filter:blur(12px)}
+  h1{margin:0 0 4px;font-size:24px} p.sub{margin:0 0 18px;color:#94a3b8;font-size:14px}
+  label{display:block;font-size:13px;color:#94a3b8;margin:14px 0 6px}
+  textarea,select{width:100%;background:rgba(0,0,0,.35);color:#e2e8f0;border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:12px;font-size:15px;outline:none}
+  textarea{min-height:96px;resize:vertical;word-break:break-all}
+  .row{display:flex;gap:12px}.row>div{flex:1}
+  button{width:100%;margin-top:20px;padding:14px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5;cursor:wait}
+  #msg{margin-top:14px;font-size:14px;min-height:20px}
+  .ok{color:#4ade80}.err{color:#f87171}
+  iframe{width:100%;height:420px;border:1px solid rgba(255,255,255,.15);border-radius:12px;margin-top:16px;display:none;background:#fff}
+</style>
+</head>
+<body>
+<div class="card">
+  <div style="text-align:center;margin-bottom:8px">
+    <img src="/logo.png" alt="Sula Shop" style="width:190px;max-width:70%;height:auto">
+  </div>
+  <h1>CoverPDF</h1>
+  <p class="sub">Dán URL (ví dụ link in vận đơn Viettel Post), chuyển thành file PDF khổ A7 để in. Nhiều URL thì mỗi dòng một link, gộp thành một file PDF nhiều trang.</p>
+  <label>URL</label>
+  <textarea id="urls" placeholder="https://print.viettelpost.vn/report?type=100&amp;bill=..."></textarea>
+  <div class="row">
+    <div><label>Khổ giấy</label>
+      <select id="paper">
+        <option value="A7" selected>A7 (74 × 105 mm)</option>
+        <option value="A6">A6 (105 × 148 mm)</option>
+        <option value="A5">A5 (148 × 210 mm)</option>
+        <option value="A4">A4 (210 × 297 mm)</option>
+        <option value="100x150">100 × 150 mm</option>
+        <option value="80x80">80 × 80 mm</option>
+      </select></div>
+    <div><label>Hướng giấy</label>
+      <select id="orient">
+        <option value="landscape" selected>Ngang</option>
+        <option value="portrait">Dọc</option>
+      </select></div>
+  </div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:16px;font-size:14px;color:#e2e8f0;cursor:pointer">
+    <input type="checkbox" id="saveDefault" style="width:18px;height:18px;accent-color:#2563eb">
+    Lưu khổ giấy và hướng giấy này làm mặc định
+  </label>
+  <button id="go">Chuyển sang PDF</button>
+  <div id="msg"></div>
+  <iframe id="preview"></iframe>
+  <footer style="margin-top:24px;padding-top:16px;border-top:1px solid rgba(255,255,255,.12);text-align:center;color:#94a3b8;font-size:14px;line-height:1.7">
+    <div>Đã cover: <b id="count" style="color:#e2e8f0">…</b> lượt</div>
+    <div>Trang web thuộc sở hữu của <a href="https://sulashop.com" style="color:#e879f9;text-decoration:none">SulaShop.com</a></div>
+    <div>Vui lòng liên hệ: <a href="https://facebook.com/vipiqi" target="_blank" rel="noopener" style="color:#e879f9;text-decoration:none">facebook.com/vipiqi</a></div>
+  </footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+async function loadCount() {
+  try { const r = await fetch('/api/stats'); const d = await r.json(); $('count').textContent = d.count.toLocaleString('vi-VN'); } catch (e) {}
+}
+loadCount();
+// Khôi phục khổ giấy mặc định đã lưu
+try {
+  const saved = JSON.parse(localStorage.getItem('coverpdf-default') || 'null');
+  if (saved) {
+    if (saved.paper) $('paper').value = saved.paper;
+    if (saved.orient) $('orient').value = saved.orient;
+    $('saveDefault').checked = true;
+  }
+} catch (e) {}
+function persistDefault() {
+  if ($('saveDefault').checked) {
+    localStorage.setItem('coverpdf-default', JSON.stringify({ paper: $('paper').value, orient: $('orient').value }));
+  } else {
+    localStorage.removeItem('coverpdf-default');
+  }
+}
+$('saveDefault').onchange = persistDefault;
+$('paper').onchange = persistDefault;
+$('orient').onchange = persistDefault;
+$('go').onclick = async () => {
+  const urls = $('urls').value.split('\n').map(s => s.trim()).filter(Boolean);
+  const msg = $('msg'); msg.className = ''; msg.textContent = '';
+  if (!urls.length) { msg.className = 'err'; msg.textContent = 'Bạn chưa dán URL.'; return; }
+  $('go').disabled = true; $('go').textContent = 'Đang chuyển…';
+  try {
+    const r = await fetch('/api/convert', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ urls, paper: $('paper').value, landscape: $('orient').value === 'landscape' }) });
+    if (!r.ok) throw new Error(await r.text());
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'coverpdf-' + $('paper').value.toLowerCase() + '.pdf'; a.click();
+    const pv = $('preview'); pv.src = url; pv.style.display = 'block';
+    msg.className = 'ok'; msg.textContent = 'Xong! File PDF đã tải xuống, xem trước ở dưới.';
+    loadCount();
+  } catch (e) {
+    msg.className = 'err'; msg.textContent = e.message;
+  } finally {
+    $('go').disabled = false; $('go').textContent = 'Chuyển sang PDF';
+  }
+};
+</script>
+</body>
+</html>
